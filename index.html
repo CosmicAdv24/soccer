@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Soccer Penalty Shootout</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0b3b1a;
+    overflow: hidden;
+    touch-action: none;
+    font-family: system-ui, sans-serif;
+    color: #fff;
+  }
+  #hud {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    font-size: 18px;
+    z-index: 10;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+  }
+  #hint {
+    position: absolute;
+    bottom: 10px;
+    width: 100%;
+    text-align: center;
+    font-size: 14px;
+    opacity: 0.8;
+    z-index: 10;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+  }
+  canvas {
+    display: block;
+    transition: transform 0.06s;
+  }
+</style>
+</head>
+<body>
+<div id="hud">
+  Score: <span id="score">0</span> &nbsp; | &nbsp;
+  Shots: <span id="shots">0</span>
+</div>
+<div id="hint">Swipe or drag upwards to shoot</div>
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const shotsEl = document.getElementById('shots');
+
+let W = window.innerWidth;
+let H = window.innerHeight;
+canvas.width = W;
+canvas.height = H;
+
+window.addEventListener('resize', () => {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W;
+  canvas.height = H;
+  updateLayout();
+  resetBall();
+  resetKeeper();
+});
+
+let score = 0;
+let shots = 0;
+let lastTime = 0;
+let dragStart = null;
+let lastPower = 0;
+
+// Sounds (optional – add your own files or leave silent)
+const kickSound = new Audio();
+const goalSound = new Audio();
+const saveSound = new Audio();
+
+// Field layout (will be updated on resize)
+const goal = { x: 0, y: 0, w: 0, h: 0 };
+const keeper = { x: 0, y: 0, w: 60, h: 10, dir: 1, speed: 3 };
+const ball = { x: 0, y: 0, r: 14, vx: 0, vy: 0, moving: false };
+
+let particles = [];
+
+function updateLayout() {
+  goal.x = W * 0.15;
+  goal.y = H * 0.15;
+  goal.w = W * 0.7;
+  goal.h = H * 0.08;
+
+  keeper.y = goal.y + goal.h - 10;
+  keeper.w = Math.max(50, W * 0.15);
+  keeper.h = 10;
+
+  ball.r = Math.max(10, Math.min(18, W * 0.03));
+  ball.x = W / 2;
+  ball.y = H * 0.8;
+}
+
+function resetBall() {
+  ball.x = W / 2;
+  ball.y = H * 0.8;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.moving = false;
+}
+
+function resetKeeper() {
+  keeper.x = goal.x + goal.w / 2 - keeper.w / 2;
+  keeper.dir = Math.random() < 0.5 ? -1 : 1;
+  keeper.speed = 2 + Math.random() * 3;
+}
+
+updateLayout();
+resetBall();
+resetKeeper();
+
+function spawnParticles(x, y) {
+  for (let i = 0; i < 20; i++) {
+    particles.push({
+      x,
+      y,
+      vx: (Math.random() - 0.5) * 6,
+      vy: (Math.random() - 0.5) * 6,
+      life: 30
+    });
+  }
+}
+
+function screenShake() {
+  canvas.style.transform = "translate(2px, -2px)";
+  setTimeout(() => {
+    canvas.style.transform = "translate(0,0)";
+  }, 60);
+}
+
+function update(dt) {
+  // Move keeper
+  keeper.x += keeper.dir * keeper.speed * dt * 0.06;
+  if (keeper.x < goal.x) {
+    keeper.x = goal.x;
+    keeper.dir *= -1;
+  }
+  if (keeper.x + keeper.w > goal.x + goal.w) {
+    keeper.x = goal.x + goal.w - keeper.w;
+    keeper.dir *= -1;
+  }
+
+  // Random small direction changes
+  if (Math.random() < 0.005) {
+    keeper.dir *= -1;
+  }
+
+  // Move ball
+  if (ball.moving) {
+    ball.x += ball.vx * dt * 0.06;
+    ball.y += ball.vy * dt * 0.06;
+
+    // Keep ball inside screen horizontally
+    if (ball.x < ball.r) ball.x = ball.r;
+    if (ball.x > W - ball.r) ball.x = W - ball.r;
+
+    // Check goal line
+    if (ball.y < goal.y + goal.h && ball.y > goal.y - 10) {
+      if (ball.x > goal.x && ball.x < goal.x + goal.w) {
+        // Check keeper collision
+        if (
+          ball.x > keeper.x &&
+          ball.x < keeper.x + keeper.w &&
+          ball.y > keeper.y - 5 &&
+          ball.y < keeper.y + keeper.h + 5
+        ) {
+          // Saved
+          ball.moving = false;
+          saveSound.currentTime = 0;
+          saveSound.play().catch(() => {});
+          screenShake();
+          setTimeout(() => {
+            resetBall();
+            resetKeeper();
+          }, 600);
+        } else {
+          // Goal
+          score++;
+          scoreEl.textContent = score;
+          ball.moving = false;
+          goalSound.currentTime = 0;
+          goalSound.play().catch(() => {});
+          screenShake();
+          spawnParticles(ball.x, ball.y);
+
+          // Difficulty progression
+          if (score % 5 === 0) {
+            keeper.speed += 0.5;
+          }
+
+          setTimeout(() => {
+            resetBall();
+            resetKeeper();
+          }, 600);
+        }
+      } else {
+        // Missed wide
+        ball.moving = false;
+        setTimeout(() => {
+          resetBall();
+          resetKeeper();
+        }, 600);
+      }
+    }
+
+    // If ball goes off top or bottom, reset
+    if (ball.y < -50 || ball.y > H + 50) {
+      ball.moving = false;
+      setTimeout(() => {
+        resetBall();
+        resetKeeper();
+      }, 600);
+    }
+  }
+
+  // Update particles
+  particles.forEach(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+  });
+  particles = particles.filter(p => p.life > 0);
+}
+
+function drawField() {
+  // Grass
+  ctx.fillStyle = '#0b3b1a';
+  ctx.fillRect(0, 0, W, H);
+
+  // Penalty box
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(goal.x - 20, goal.y - 20, goal.w + 40, H * 0.6);
+
+  // Goal
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(goal.x, goal.y, goal.w, goal.h);
+
+  // Penalty spot
+  ctx.beginPath();
+  ctx.arc(W / 2, H * 0.7, 4, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+}
+
+function drawKeeper() {
+  ctx.fillStyle = '#ff4444';
+  ctx.fillRect(keeper.x, keeper.y, keeper.w, keeper.h);
+}
+
+function drawBall() {
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.fillStyle = 'yellow';
+    ctx.fillRect(p.x, p.y, 4, 4);
+  });
+}
+
+function drawShotMeter() {
+  const meterWidth = 140;
+  const meterHeight = 10;
+  const x = W / 2 - meterWidth / 2;
+  const y = H - 40;
+
+  ctx.fillStyle = "rgba(255,255,255,0.3)";
+  ctx.fillRect(x, y, meterWidth, meterHeight);
+
+  const filled = Math.min(lastPower, meterWidth);
+  ctx.fillStyle = "yellow";
+  ctx.fillRect(x, y, filled, meterHeight);
+}
+
+function loop(timestamp) {
+  if (!lastTime) lastTime = timestamp;
+  const dt = Math.min(timestamp - lastTime, 40);
+  lastTime = timestamp;
+
+  update(dt);
+  ctx.clearRect(0, 0, W, H);
+  drawField();
+  drawKeeper();
+  drawBall();
+  drawParticles();
+  drawShotMeter();
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// Input handling
+function startDrag(x, y) {
+  if (ball.moving) return;
+  dragStart = { x, y };
+}
+
+function endDrag(x, y) {
+  if (!dragStart || ball.moving) return;
+  const dx = x - dragStart.x;
+  const dy = y - dragStart.y;
+
+  // Only shoot if swipe is mostly upward
+  if (dy < -10) {
+    const rawPower = Math.min(Math.hypot(dx, dy), 300);
+    lastPower = (rawPower / 300) * 140; // for meter
+
+    const angle = Math.atan2(dy, dx);
+    const curve = dx * 0.1; // sideways curve
+
+    ball.vx = curve;
+    ball.vy = Math.sin(angle) * (rawPower * 0.3);
+    ball.moving = true;
+    shots++;
+    shotsEl.textContent = shots;
+
+    kickSound.currentTime = 0;
+    kickSound.play().catch(() => {});
+  } else {
+    lastPower = 0;
+  }
+
+  dragStart = null;
+}
+
+// Mouse
+canvas.addEventListener('mousedown', e => {
+  const rect = canvas.getBoundingClientRect();
+  startDrag(e.clientX - rect.left, e.clientY - rect.top);
+});
+canvas.addEventListener('mouseup', e => {
+  const rect = canvas.getBoundingClientRect();
+  endDrag(e.clientX - rect.left, e.clientY - rect.top);
+});
+
+// Touch
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const t = e.touches[0];
+  startDrag(t.clientX - rect.left, t.clientY - rect.top);
+}, { passive: false });
+
+canvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const t = e.changedTouches[0];
+  endDrag(t.clientX - rect.left, t.clientY - rect.top);
+}, { passive: false });
+</script>
+</body>
+</html>
